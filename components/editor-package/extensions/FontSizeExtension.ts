@@ -1,3 +1,4 @@
+
 import { Extension } from '@tiptap/core';
 
 export type FontSizeOptions = {
@@ -7,7 +8,7 @@ export type FontSizeOptions = {
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     fontSize: {
-      setFontSize: (size: string) => ReturnType;
+      setFontSize: (fontSize: string) => ReturnType;
       unsetFontSize: () => ReturnType;
     };
   }

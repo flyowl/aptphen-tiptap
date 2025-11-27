@@ -21,18 +21,25 @@ import Link from '@tiptap/extension-link';
 import { EditorToolbar } from './EditorToolbar';
 import { ChartExtension } from './extensions/ChartExtension';
 import { FontSizeExtension } from './extensions/FontSizeExtension';
+import { Column, ColumnBlock } from './extensions/MultiColumn';
 import { EditorProps } from '../../types';
 import { EditorBubbleMenu, EditorTableMenu } from './menus/EditorMenus';
 import { AIModal } from './menus/AIModal';
+import { PageSetupModal, PageConfig } from './menus/PageSetupModal';
 import { TableOfContents } from './TableOfContents';
 
 // Inline styles for Tiptap specific internals
-const TiptapStyles = () => (
+const TiptapStyles = ({ showHeader, showFooter }: { showHeader: boolean; showFooter: boolean }) => (
   <style>{`
     .ProseMirror {
       outline: none;
       min-height: 100%;
-      padding: 3rem 4rem;
+      height: auto; /* Ensure it can grow */
+      /* Dynamic padding based on header/footer visibility */
+      padding-top: ${showHeader ? '6rem' : '4rem'};
+      padding-bottom: ${showFooter ? '6rem' : '4rem'};
+      padding-left: 4rem;
+      padding-right: 4rem;
       word-break: break-word;
       overflow-wrap: break-word;
       white-space: pre-wrap;
@@ -42,7 +49,28 @@ const TiptapStyles = () => (
 
     @media (max-width: 640px) {
         .ProseMirror {
-            padding: 1.5rem;
+            padding: 2rem 1.5rem;
+        }
+    }
+
+    /* Print Styles */
+    @media print {
+        @page {
+            margin: 0;
+            size: auto;
+        }
+        body {
+            background: white;
+        }
+        .no-print {
+            display: none !important;
+        }
+        .ProseMirror {
+            padding: 4rem !important;
+        }
+        /* Hide placeholders when printing */
+        .ProseMirror p.is-editor-empty:first-child::before {
+            content: none !important;
         }
     }
     
@@ -52,6 +80,21 @@ const TiptapStyles = () => (
       float: left;
       height: 0;
       pointer-events: none;
+    }
+
+    /* Column Styles */
+    .ProseMirror .column-block {
+        margin: 1.5rem 0;
+    }
+    .ProseMirror .column {
+        border: 1px dashed #e5e7eb;
+        border-radius: 6px;
+        padding: 0.75rem;
+        min-width: 0;
+        transition: border-color 0.2s;
+    }
+    .ProseMirror .column:hover {
+        border-color: #9ca3af;
     }
 
     /* Table Styles */
@@ -118,6 +161,23 @@ const TiptapStyles = () => (
       background-color: #fef08a;
       padding: 0.1em 0;
     }
+
+    /* Blockquote Styles - Override default typography plugin styles */
+    .ProseMirror blockquote {
+        font-style: normal;
+        font-weight: normal;
+        border-left: 4px solid #e5e7eb;
+        padding-left: 1rem;
+        margin-left: 0;
+        margin-right: 0;
+        color: #4b5563;
+    }
+    
+    /* Remove automatic quotes added by tailwind typography */
+    .ProseMirror blockquote p:before, 
+    .ProseMirror blockquote p:after {
+        content: none !important;
+    }
   `}</style>
 );
 
@@ -128,6 +188,19 @@ export const RichTextEditor: React.FC<EditorProps> = ({
   className = ''
 }) => {
   const [isAIModalOpen, setIsAIModalOpen] = useState(false);
+  const [isPageSetupOpen, setIsPageSetupOpen] = useState(false);
+  
+  // Page Configuration State
+  const [pageConfig, setPageConfig] = useState<PageConfig>({
+    size: 'auto', // 'a4', 'letter', 'auto'
+    orientation: 'portrait',
+    showHeader: true,
+    showFooter: true,
+  });
+  
+  // Header and Footer Content State
+  const [headerText, setHeaderText] = useState('页眉内容');
+  const [footerText, setFooterText] = useState('第 1 页');
 
   const editor = useEditor({
     extensions: [
@@ -160,6 +233,8 @@ export const RichTextEditor: React.FC<EditorProps> = ({
         types: ['heading', 'paragraph'],
       }),
       ChartExtension,
+      ColumnBlock,
+      Column,
       Table.configure({
         resizable: true,
       }),
@@ -181,7 +256,8 @@ export const RichTextEditor: React.FC<EditorProps> = ({
     },
     editorProps: {
       attributes: {
-        class: 'prose prose-lg prose-slate max-w-none focus:outline-none min-h-[800px]',
+        // Ensure min-h-full is used, but allow height to grow automatically
+        class: 'prose prose-lg prose-slate max-w-none focus:outline-none min-h-full',
       },
     },
   });
@@ -193,39 +269,137 @@ export const RichTextEditor: React.FC<EditorProps> = ({
     }
   }, [content, editor]);
 
+  // Dynamic Paper Styles
+  const getPaperStyles = () => {
+    const styles: React.CSSProperties = {
+        boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)',
+        position: 'relative',
+        transition: 'width 0.3s ease',
+    };
+    
+    if (pageConfig.size === 'auto') {
+        styles.width = '100%';
+        styles.maxWidth = '850px';
+        styles.minHeight = '1000px';
+        styles.backgroundColor = '#ffffff';
+    } else {
+        // Page dimensions in px (approximate for screen @ 96dpi)
+        // A4: 210mm x 297mm -> 794px x 1123px
+        // Letter: 8.5in x 11in -> 816px x 1056px
+        const pageHeight = pageConfig.size === 'a4' ? 1123 : 1056;
+        const width = pageConfig.size === 'a4' ? '794px' : '816px';
+        
+        styles.width = width;
+        // Use minHeight instead of fixed height to allow content to grow
+        styles.minHeight = `${pageHeight}px`; 
+        
+        // Visual Pagination Logic:
+        // Use a repeating linear gradient to simulate page breaks
+        // Pattern: [White Paper] -> [Gray Divider] -> [Transparent Gap]
+        const gapSize = 24; // Gap between pages
+        const borderSize = 1; // 1px Gray divider
+        const pageContentHeight = pageHeight - gapSize;
+        
+        // Repeating gradient:
+        // 0 -> content height: White (#ffffff)
+        // content height -> +border: Gray Line (#d1d5db)
+        // +border -> pageHeight: Transparent (shows app bg #f5f6f7)
+        styles.backgroundImage = `repeating-linear-gradient(
+            to bottom, 
+            #ffffff, 
+            #ffffff ${pageContentHeight}px, 
+            #d1d5db ${pageContentHeight}px, 
+            #d1d5db ${pageContentHeight + borderSize}px, 
+            transparent ${pageContentHeight + borderSize}px, 
+            transparent ${pageHeight}px
+        )`;
+        
+        // IMPORTANT: background-size height must match the repeat interval
+        styles.backgroundSize = `100% ${pageHeight}px`;
+        styles.backgroundRepeat = 'repeat-y';
+        
+        // Base color can be transparent so the gap shows the app background
+        styles.backgroundColor = 'transparent'; 
+    }
+    
+    return styles;
+  };
+
   if (!editor) {
     return <div className="h-full w-full flex items-center justify-center bg-gray-50"><div className="animate-spin w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full"></div></div>;
   }
 
   return (
     <div className={`flex flex-col h-full w-full overflow-hidden ${className}`}>
-      <TiptapStyles />
+      <TiptapStyles showHeader={pageConfig.showHeader} showFooter={pageConfig.showFooter} />
       
       {/* Toolbar at the top */}
-      <EditorToolbar 
-        editor={editor} 
-        onOpenAI={() => setIsAIModalOpen(true)}
-      />
+      <div className="no-print">
+        <EditorToolbar 
+            editor={editor} 
+            onOpenAI={() => setIsAIModalOpen(true)}
+            onOpenPageSetup={() => setIsPageSetupOpen(true)}
+        />
+      </div>
       
       {/* Main Layout: Sidebar + Editor */}
       <div className="flex flex-1 overflow-hidden relative bg-[#f5f6f7]">
         
         {/* Left Sidebar: Table of Contents */}
-        <div className="hidden lg:block w-64 flex-shrink-0 border-r border-gray-200 bg-white h-full overflow-y-auto custom-scrollbar">
+        <div className="hidden lg:block w-64 flex-shrink-0 border-r border-gray-200 bg-white h-full overflow-y-auto custom-scrollbar no-print">
             <TableOfContents editor={editor} />
         </div>
 
         {/* Editor Canvas Area */}
-        <div className="flex-1 overflow-y-auto relative p-4 md:p-8 flex justify-center" onClick={() => editor.chain().focus().run()}>
+        <div 
+            className="flex-1 overflow-y-auto relative p-4 md:p-8 flex justify-center custom-scrollbar" 
+            onClick={() => editor.chain().focus().run()}
+        >
             {/* Paper Sheet */}
-            <div className="bg-white shadow-sm border border-gray-200 min-h-[1000px] w-full max-w-[850px] relative">
+            <div 
+                className="flex flex-col group/paper"
+                style={getPaperStyles()}
+            >
+                
+                {/* Header Area - Absolute positioned relative to the top of the document */}
+                {pageConfig.showHeader && (
+                    <div 
+                        className="absolute top-0 left-0 right-0 h-24 px-16 pt-8 flex flex-col justify-end z-20 pointer-events-none"
+                    >
+                        <input 
+                            value={headerText}
+                            onChange={(e) => setHeaderText(e.target.value)}
+                            className="w-full text-center text-xs text-gray-400 border-b border-transparent hover:border-dashed hover:border-gray-300 focus:border-solid focus:border-indigo-500 focus:text-gray-600 outline-none transition-all bg-transparent pointer-events-auto"
+                            placeholder="点击输入页眉"
+                        />
+                    </div>
+                )}
+
                 {editor && (
                     <>
                         <EditorBubbleMenu editor={editor} onAIRequest={() => setIsAIModalOpen(true)} />
                         <EditorTableMenu editor={editor} />
                     </>
                 )}
-                <EditorContent editor={editor} />
+                
+                {/* Editor Content */}
+                {/* Removed 'absolute' to ensure flow. flex-grow ensures it fills min-height. */}
+                <EditorContent editor={editor} className="flex-grow z-10" />
+
+                {/* Footer Area - Absolute positioned relative to the bottom of the document */}
+                {pageConfig.showFooter && (
+                    <div 
+                        className="absolute bottom-0 left-0 right-0 h-24 px-16 pb-8 flex flex-col justify-start z-20 pointer-events-none"
+                    >
+                        <input 
+                            value={footerText}
+                            onChange={(e) => setFooterText(e.target.value)}
+                            className="w-full text-center text-xs text-gray-400 border-t border-transparent hover:border-dashed hover:border-gray-300 focus:border-solid focus:border-indigo-500 focus:text-gray-600 outline-none transition-all bg-transparent pointer-events-auto"
+                            placeholder="点击输入页脚"
+                        />
+                    </div>
+                )}
+
             </div>
         </div>
 
@@ -235,6 +409,13 @@ export const RichTextEditor: React.FC<EditorProps> = ({
         isOpen={isAIModalOpen} 
         onClose={() => setIsAIModalOpen(false)} 
         editor={editor} 
+      />
+
+      <PageSetupModal
+        isOpen={isPageSetupOpen}
+        onClose={() => setIsPageSetupOpen(false)}
+        config={pageConfig}
+        onConfigChange={setPageConfig}
       />
     </div>
   );
