@@ -1,0 +1,5 @@
+{
+  "name": "编辑器组件",
+  "description": "A high-performance, customizable rich text editor component based on Tiptap, featuring Markdown shortcuts, table support, and custom React Node Views for charts.",
+  "requestFramePermissions": []
+}
